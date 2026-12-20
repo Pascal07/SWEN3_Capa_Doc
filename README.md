@@ -11,17 +11,19 @@
 [![Tesseract OCR](https://img.shields.io/badge/Tesseract_OCR-4.1.1-blue.svg?style=flat&logo=tesseract)](https://github.com/tesseract-ocr/tesseract)
 
 
-A Document Management System (DMS) designed for archiving documents with automated OCR processing, Gen-AI summaries, tagging, and full-text search.
+A Document Management System (DMS) designed for archiving documents with automated OCR processing, local Gen-AI summaries, full-text search, password-protected share links, and Google OAuth2 login.
 
 ---
 
 ## 📋 Features
 
-- 📁 **Document Archiving:** Secure document storage in a dedicated FileStore.
-- 🔍 **Automated OCR:** Queue-based optical character recognition for uploaded documents.
-- 🤖 **Gen-AI Summaries:** Automatic generation of document summaries using generative AI.
-- 🏷️ **Tagging & Full-Text Search:** High-performance search and categorization powered by Elasticsearch (`IndexWorker` + `GET /documents/search`).
-- ⚡ **RESTful API:** Spring Boot backend with full CRUD support for document metadata and centralized database access.
+- 📁 **Document Archiving:** Secure PDF storage in RustFS (S3-compatible object storage) with metadata in PostgreSQL.
+- 🔍 **Automated OCR:** Queue-based optical character recognition via Ghostscript & Tesseract (`OcrWorker`).
+- 🤖 **Gen-AI Summaries:** Local CPU-only document summarization via Ollama (`qwen2.5:1.5b`) and `GenAIWorker`.
+- 🔎 **Full-Text Search:** High-performance relevance-ranked search with highlighting and automatic filename updates powered by Elasticsearch (`IndexWorker` + `GET /api/documents/search`).
+- 🔗 **Password-Protected Share Links *(Additional Use Case)*:** Time-limited, BCrypt-hashed share links with unique 8-character short codes and public download page (`/share/:shortCode`).
+- 🔐 **Google OAuth2 / OIDC Login:** Backend-for-Frontend (BFF) session login with `ownerSub`-based isolation (see [`docs/OAUTH2_GOOGLE_LOGIN.md`](docs/OAUTH2_GOOGLE_LOGIN.md) for the dev/Bruno testing exception).
+- ⚡ **RESTful API:** Spring Boot backend with full CRUD support, centralized PostgreSQL ownership, and MapStruct DTO mapping.
 
 ---
 
@@ -205,6 +207,18 @@ The RabbitMQ Management UI is available at
 | Status Dead-letter exchange | `document.status.dlx` | Receives invalid or rejected `DocumentStatusEvent` messages |
 | Status Dead-letter queue | `document.status.dlq` | Stores invalid `DocumentStatusEvent` payloads |
 | Status Dead-letter routing key | `document.status.dlq.routingkey` | Routes invalid status messages to `document.status.dlq` |
+| GenAI exchange | `genai.exchange` | Direct exchange receiving summarization jobs from `OcrWorker` |
+| GenAI queue | `genai.queue` | Durable queue consumed by `GenAIWorker` |
+| GenAI routing key | `genai.routingkey` | Routes messages from `genai.exchange` to `genai.queue` |
+| GenAI Dead-letter exchange | `genai.dlx` | Receives rejected or exhausted GenAI messages |
+| GenAI Dead-letter queue | `genai.dlq` | Stores failed or invalid `GenAiMessage` payloads |
+| GenAI Dead-letter routing key | `genai.dlq.routingkey` | Routes failed GenAI messages to `genai.dlq` |
+| Summary result exchange | `summary.result.exchange` | Direct exchange receiving generated summaries from `GenAIWorker` |
+| Summary result queue | `summary.result.queue` | Durable queue consumed by `CapaDocAPI` (`DocumentSummaryListener`) |
+| Summary result routing key | `summary.result.routingkey` | Routes summary results to `summary.result.queue` |
+| Summary result Dead-letter exchange | `summary.result.dlx` | Receives invalid `SummaryResultMessage` payloads |
+| Summary result Dead-letter queue | `summary.result.dlq` | Stores invalid summary result messages |
+| Summary result Dead-letter routing key | `summary.result.dlq.routingkey` | Routes invalid summary messages to `summary.result.dlq` |
 
 ### OCR Configuration (`ocr.*`)
 
@@ -243,8 +257,14 @@ Base URL: `http://localhost:8081` (also proxied via nginx at `http://localhost/a
 | `GET` | `/api/documents/{id}` | Retrieve a document by ID |
 | `GET` | `/api/documents/{id}/download` | Download a PDF document from RustFS |
 | `POST` | `/api/documents` | Upload a PDF document (`multipart/form-data`, also mapped at `/documents`) |
-| `PUT` | `/api/documents/{id}` | Update document metadata |
+| `PUT` | `/api/documents/{id}` | Update document metadata (publishes `UPDATE_FILENAME` re-index event to Elasticsearch on rename) |
 | `DELETE` | `/api/documents/{id}` | Delete a document from RustFS, PostgreSQL, and Elasticsearch (also mapped at `/documents/{id}`) |
+| `POST` | `/api/links/create/{documentId}` | Create a password-protected, expiring share link for a document |
+| `GET` | `/api/links/document/{documentId}` | List share links associated with a document |
+| `GET` | `/api/links/{shortCode}?password=...` | Resolve shared document metadata (public endpoint) |
+| `GET` | `/api/links/{shortCode}/download?password=...` | Download a shared PDF from RustFS (public endpoint) |
+| `DELETE` | `/api/links/{id}` | Delete a share link |
+| `GET` | `/api/user` | Return the currently authenticated Google OIDC user profile (also mapped at `/user`) |
 
 ---
 
@@ -305,4 +325,42 @@ If you prefer to run the Spring Boot API and Workers directly on your host machi
    cd ../OcrWorker && ./mvnw test
    cd ../IndexWorker && ./mvnw test
    cd ../GenAIWorker && ./mvnw test
+   cd ../CapaDocFrontend && npm test
    ```
+
+---
+
+## 🧪 Testing Strategy
+
+CapaDoc follows a layered testing pyramid combining fast isolated unit tests, Spring Boot / native integration tests, automated end-to-end API tests in Bruno, and a Docker Compose CI smoke test:
+
+| Layer | Scope & Tools | Location |
+| :--- | :--- | :--- |
+| **Unit Tests (Backend & Workers)** | Isolated tests with JUnit 5, Mockito, and `MockRestServiceServer` covering controllers, services, exception handling, retry/DLQ logic, chunking, and storage/search wrappers | `CapaDocAPI/src/test`, `OcrWorker/src/test`, `IndexWorker/src/test`, `GenAIWorker/src/test` |
+| **Unit Tests (Frontend)** | Angular Vitest specs verifying app bootstrap, auth state management, and API helper logic | `CapaDocFrontend/src/app/**/*.spec.ts` |
+| **Integration Tests** | `DocumentSummaryIntegrationTest` (`@SpringBootTest` + H2 PostgreSQL-mode + lightweight mock Ollama HTTP server verifying upload -> summary persistence -> `GET /documents/{id}`) and `TesseractOcrIntegrationTest` (real Ghostscript + Tesseract OCR on a generated PDF, skipped via JUnit `Assumptions` if host binaries are missing) | `CapaDocAPI/src/test/.../integration`, `OcrWorker/src/test/.../TesseractOcrIntegrationTest.java` |
+| **End-to-End API Tests (Bruno)** | 14 chained HTTP requests with **47 automated `test()`/`expect()` assertions** covering full document CRUD, PDF upload, full-text search, GenAI summary verification, ShareLink creation/resolution/negative cases, and cleanup against the live Docker Compose stack | `CapaDocAPI/CapaDoc API Bruno` |
+| **CI Pipeline & Smoke Test** | GitHub Actions workflow running `CapaDocAPI` Maven tests, full `docker compose up --build -d`, and a `/api/ping` readiness check on pull requests to `dev` | `.github/workflows/CI-Test-Docker-Check.yml` |
+
+> **Note on Security during Local/Bruno Testing:** `SecurityConfig.java` intentionally permits `/documents/**`, `/api/documents/**`, `/links/**`, and `/api/links/**` and excludes them from CSRF checks for frictionless local and Bruno testing. The full OAuth2 BFF flow and `ownerSub` isolation remain active when logged in (details and production-hardening steps: [`docs/OAUTH2_GOOGLE_LOGIN.md`](docs/OAUTH2_GOOGLE_LOGIN.md)).
+
+---
+
+## 💡 Lessons Learned
+
+- **Single Database Owner & Async Status Queue:** Isolating PostgreSQL exclusively in `CapaDocAPI` and reporting worker progress (`IN_PROGRESS`, `DONE`, `FAILED`) over `document.status` keeps all three workers stateless, horizontally scalable, and cleanly decoupled—at the cost of carefully designing idempotent, regression-safe status transitions.
+- **Preventing Transaction/Queue Race Conditions:** Publishing RabbitMQ messages via `TransactionSynchronization.afterCommit()` ensures workers never consume a message before the corresponding PostgreSQL row is committed (or after a rollback).
+- **Cross-Service JSON Serialization in Spring AMQP:** Because `CapaDocAPI`, `OcrWorker`, `IndexWorker`, and `GenAIWorker` define their own DTO packages, configuring `JacksonJavaTypeMapper.TypePrecedence.INFERRED` prevents `ClassNotFoundException` caused by producer `__TypeId__` headers.
+- **Running LLMs Reliably on CPU-Only Hardware:** Small local models like `qwen2.5:1.5b` can enter repetition loops without strict generation bounds. Setting `num_predict=256`, `temperature=0.2`, `repeat_penalty=1.15`, and chunking long OCR texts keeps summaries compact and predictable in Docker without requiring GPUs or paid API keys.
+- **Schema Evolution & PostgreSQL Enum Constraints:** Hibernate `ddl-auto=update` does not automatically update existing PostgreSQL `CHECK` constraints when new enum values (like `IN_PROGRESS`) are added. Using `DatabaseSchemaUpdater` bridged existing volumes, while Flyway/Liquibase migrations would be the cleaner production solution.
+- **Preserving Indexed OCR Content on Rename:** Because `CapaDocAPI` does not duplicate full OCR text in PostgreSQL, renaming a document triggers an `UPDATE_FILENAME` event handled via an Elasticsearch partial update (`elasticsearchClient.update`), keeping search results in sync without re-running OCR.
+- **Dev Ergonomics vs. Production Security:** Relaxing `SecurityConfig.java` for local Bruno tests greatly simplified reproducible API testing, but highlighted the importance of clearly separating dev/test profiles from production security defaults.
+
+---
+
+## 📌 Tracked Work & Repository References
+
+- **GitHub Repository:** [https://github.com/Pascal07/SWEN3_Capa_Doc](https://github.com/Pascal07/SWEN3_Capa_Doc)
+- **Issues & Kanban Tracking:** [https://github.com/Pascal07/SWEN3_Capa_Doc/issues](https://github.com/Pascal07/SWEN3_Capa_Doc/issues)
+- **Pull Requests:** [https://github.com/Pascal07/SWEN3_Capa_Doc/pulls](https://github.com/Pascal07/SWEN3_Capa_Doc/pulls)
+- **GitFlow Workflow:** Development follows `main` (releases), `dev` (integration), and sprint/feature branches merged via Pull Requests (`#14`–`#41`), with milestone tags `Sprint-1-Submission` through `Sprint-5-Submission`.

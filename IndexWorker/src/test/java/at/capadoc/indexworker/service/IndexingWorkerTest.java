@@ -17,6 +17,8 @@ import co.elastic.clients.elasticsearch.core.DeleteRequest;
 import co.elastic.clients.elasticsearch.core.DeleteResponse;
 import co.elastic.clients.elasticsearch.core.IndexRequest;
 import co.elastic.clients.elasticsearch.core.IndexResponse;
+import co.elastic.clients.elasticsearch.core.UpdateRequest;
+import co.elastic.clients.elasticsearch.core.UpdateResponse;
 import co.elastic.clients.elasticsearch.indices.CreateIndexRequest;
 import co.elastic.clients.elasticsearch.indices.CreateIndexResponse;
 import co.elastic.clients.elasticsearch.indices.ElasticsearchIndicesClient;
@@ -34,6 +36,7 @@ import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import java.io.IOException;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -177,6 +180,55 @@ class IndexingWorkerTest {
     }
 
     @Test
+    void updateDocumentFilename_existingEntry_updatesOnlyFilenameInElasticsearch() throws Exception {
+        IndexingMessage updateMsg = IndexingMessage.updateFilenameMessage(25L, "renamed.pdf");
+
+        when(elasticsearchClient.update(any(UpdateRequest.class), eq(IndexedDocument.class)))
+                .thenReturn(mockUpdateResponse("25", Result.Updated));
+
+        listener.handleIndexingMessage(updateMsg);
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<UpdateRequest<IndexedDocument, Map<String, Object>>> captor =
+                ArgumentCaptor.forClass(UpdateRequest.class);
+        verify(elasticsearchClient, times(1)).update(captor.capture(), eq(IndexedDocument.class));
+        UpdateRequest<IndexedDocument, Map<String, Object>> request = captor.getValue();
+        assertThat(request.index()).isEqualTo("documents");
+        assertThat(request.id()).isEqualTo("25");
+        assertThat(request.doc()).containsExactlyEntriesOf(Map.of("filename", "renamed.pdf"));
+        verify(deadLetterPublisher, never()).publishToDeadLetterQueue(any());
+        verify(statusPublisher, never()).publishStatus(any());
+    }
+
+    @Test
+    void updateDocumentFilename_whenElasticsearchReturns404Exception_isIdempotent() throws Exception {
+        ErrorResponse errorResponse = ErrorResponse.of(e -> e
+                .status(404)
+                .error(ErrorCause.of(c -> c.type("not_found").reason("document missing")))
+        );
+        when(elasticsearchClient.update(any(UpdateRequest.class), eq(IndexedDocument.class)))
+                .thenThrow(new ElasticsearchException("update", errorResponse));
+
+        listener.handleIndexingMessage(IndexingMessage.updateFilenameMessage(26L, "renamed.pdf"));
+
+        verify(elasticsearchClient, times(1)).update(any(UpdateRequest.class), eq(IndexedDocument.class));
+        verify(deadLetterPublisher, never()).publishToDeadLetterQueue(any());
+    }
+
+    @Test
+    void updateDocumentFilename_whenElasticsearchUnreachable_retriesAndSendsToDlq() throws Exception {
+        IndexingMessage updateMsg = IndexingMessage.updateFilenameMessage(27L, "renamed.pdf");
+
+        when(elasticsearchClient.update(any(UpdateRequest.class), eq(IndexedDocument.class)))
+                .thenThrow(new IOException("Connection refused: elasticsearch:9200"));
+
+        listener.handleIndexingMessage(updateMsg);
+
+        verify(elasticsearchClient, times(3)).update(any(UpdateRequest.class), eq(IndexedDocument.class));
+        verify(deadLetterPublisher).publishToDeadLetterQueue(updateMsg);
+    }
+
+    @Test
     void deleteDocument_existingEntry_deletesFromElasticsearch() throws Exception {
         IndexingMessage deleteMsg = IndexingMessage.deleteMessage(15L);
 
@@ -304,6 +356,18 @@ class IndexingWorkerTest {
 
     private DeleteResponse mockDeleteResponse(String id, Result result) {
         return DeleteResponse.of(b -> b
+                .index("documents")
+                .id(id)
+                .result(result)
+                .seqNo(1L)
+                .primaryTerm(1L)
+                .version(1L)
+                .shards(ShardStatistics.of(s -> s.total(1).successful(1).failed(0)))
+        );
+    }
+
+    private UpdateResponse<IndexedDocument> mockUpdateResponse(String id, Result result) {
+        return UpdateResponse.of(b -> b
                 .index("documents")
                 .id(id)
                 .result(result)

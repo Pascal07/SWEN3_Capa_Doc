@@ -2,6 +2,7 @@ package at.capadocapi.service;
 
 import at.capadocapi.exception.QueuePublishException;
 import at.capadocapi.model.dto.IndexingDeleteMessage;
+import at.capadocapi.model.dto.IndexingUpdateMessage;
 import at.capadocapi.model.dto.OcrMessage;
 import at.capadocapi.service.Interfaces.DocumentMessagePublisher;
 import lombok.extern.slf4j.Slf4j;
@@ -113,6 +114,26 @@ public class DocumentMessagePublisherImpl implements DocumentMessagePublisher {
             log.error("Failed to publish indexing DELETE event for documentId={}", documentId, ex);
             throw new QueuePublishException(
                     "Failed to send delete message to RabbitMQ for document " + documentId,
+                    ex
+            );
+        }
+    }
+
+    @Override
+    public void publishUpdateIndexFilenameMessage(Long documentId, String filename) {
+        if (documentId == null || filename == null || filename.isBlank()) {
+            return;
+        }
+        try {
+            IndexingUpdateMessage updateMessage = IndexingUpdateMessage.of(documentId, filename);
+            log.info("Sending indexing UPDATE_FILENAME event to queue for documentId={}, filename={}",
+                    documentId, filename);
+            rabbitTemplate.convertAndSend(indexingExchangeName, indexingRoutingKey, updateMessage);
+            log.info("Successfully published indexing UPDATE_FILENAME event for documentId={}", documentId);
+        } catch (AmqpException ex) {
+            log.error("Failed to publish indexing UPDATE_FILENAME event for documentId={}", documentId, ex);
+            throw new QueuePublishException(
+                    "Failed to send filename update message to RabbitMQ for document " + documentId,
                     ex
             );
         }
