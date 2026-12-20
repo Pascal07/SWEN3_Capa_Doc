@@ -3,7 +3,7 @@ package at.capadocapi.controllerTest;
 import at.capadocapi.model.dto.DocumentResponseDTO;
 import at.capadocapi.model.dto.ShareLinkRequestDTO;
 import at.capadocapi.model.dto.ShareLinkResponseDTO;
-import at.capadocapi.service.ShareLinkServiceImpl;
+import at.capadocapi.service.Interfaces.ShareLinkService;
 import tools.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -28,7 +28,7 @@ import org.springframework.security.test.context.support.WithMockUser;
 
 /**
  * Full-context MockMvc test for ShareLinkController.
- * ShareLinkServiceImpl is mocked so no real persistence/DB is required.
+ * ShareLinkService is mocked so no real persistence/DB is required.
  *
  * Adjust @SpringBootTest(classes = ...) if the application context
  * cannot be picked up automatically (e.g. main class in a different
@@ -46,7 +46,7 @@ class ShareLinkControllerTest {
     private ObjectMapper objectMapper;
 
     @MockitoBean
-    private ShareLinkServiceImpl shareLinkService;
+    private ShareLinkService shareLinkService;
 
     private ShareLinkRequestDTO validRequest;
     private ShareLinkResponseDTO sampleResponse;

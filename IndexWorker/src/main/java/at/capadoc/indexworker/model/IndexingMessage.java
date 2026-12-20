@@ -15,6 +15,7 @@ public class IndexingMessage {
 
     public static final String ACTION_INDEX = "INDEX";
     public static final String ACTION_DELETE = "DELETE";
+    public static final String ACTION_UPDATE_FILENAME = "UPDATE_FILENAME";
 
     private Long documentId;
     private String storageKey;
@@ -39,7 +40,19 @@ public class IndexingMessage {
                 .build();
     }
 
+    public static IndexingMessage updateFilenameMessage(Long documentId, String filename) {
+        return IndexingMessage.builder()
+                .documentId(documentId)
+                .filename(filename)
+                .action(ACTION_UPDATE_FILENAME)
+                .build();
+    }
+
     public boolean isDeleteAction() {
         return ACTION_DELETE.equalsIgnoreCase(action);
+    }
+
+    public boolean isUpdateFilenameAction() {
+        return ACTION_UPDATE_FILENAME.equalsIgnoreCase(action);
     }
 }

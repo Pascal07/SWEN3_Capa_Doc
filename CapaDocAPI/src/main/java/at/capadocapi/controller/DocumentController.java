@@ -9,6 +9,7 @@ import at.capadocapi.service.DocumentServiceImpl;
 import at.capadocapi.service.Interfaces.DocumentSearchService;
 import at.capadocapi.service.Interfaces.DocumentService;
 import jakarta.validation.Valid;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
@@ -24,6 +25,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Optional;
 
+@Slf4j
 @RestController
 @RequestMapping({"/api/documents", "/documents"})
 public class DocumentController {
@@ -64,6 +66,8 @@ public class DocumentController {
             throw new IllegalArgumentException("Page size must be between 1 and 100");
         }
         String ownerSub = (user != null) ? user.getSubject() : null;
+        log.debug("Searching documents: queryLength={}, page={}, size={}, authenticated={}",
+                query.length(), page, size, ownerSub != null);
         List<DocumentResponseDTO> results = documentSearchService.searchDocuments(query, page, size, ownerSub);
         return ResponseEntity.ok(results);
     }
@@ -71,6 +75,7 @@ public class DocumentController {
     @GetMapping
     public ResponseEntity<List<DocumentResponseDTO>> getAllDocuments(
             @AuthenticationPrincipal OidcUser user) {
+        log.debug("Listing documents (authenticated={})", user != null);
         List<DocumentEntity> documents = (user != null)
                 ? documentService.getDocumentsByOwner(user.getSubject())
                 : documentService.getAllDocuments();
@@ -91,8 +96,10 @@ public class DocumentController {
         }
         DocumentEntity document = documentOpt.get();
         if (isForbidden(document, user)) {
+            log.warn("Forbidden access attempt to documentId={}", id);
             return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
         }
+        log.debug("Returning documentId={}", id);
         return ResponseEntity.ok(documentMapper.toResponseDto(document));
     }
 
@@ -106,9 +113,11 @@ public class DocumentController {
         }
         DocumentEntity document = documentOpt.get();
         if (isForbidden(document, user)) {
+            log.warn("Forbidden download attempt for documentId={}", id);
             return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
         }
 
+        log.info("Downloading documentId={}", id);
         byte[] content = documentService.downloadDocument(id);
         String filename = (document.getFilename() != null && !document.getFilename().isBlank())
                 ? document.getFilename()
@@ -155,6 +164,8 @@ public class DocumentController {
         }
 
         DocumentEntity created = documentService.createDocument(toCreate, file);
+        log.info("Uploaded PDF documentId={}, filename={}, sizeBytes={}",
+                created.getId(), created.getFilename(), created.getSizeBytes());
         return new ResponseEntity<>(documentMapper.toResponseDto(created), HttpStatus.CREATED);
     }
 
@@ -167,6 +178,7 @@ public class DocumentController {
             toCreate.setOwnerSub(user.getSubject());
         }
         DocumentEntity created = documentService.createDocument(toCreate);
+        log.info("Created document metadata documentId={}, filename={}", created.getId(), created.getFilename());
         return new ResponseEntity<>(documentMapper.toResponseDto(created), HttpStatus.CREATED);
     }
 
@@ -180,11 +192,13 @@ public class DocumentController {
             throw new DocumentNotFoundException(id);
         }
         if (isForbidden(existingOpt.get(), user)) {
+            log.warn("Forbidden update attempt for documentId={}", id);
             return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
         }
 
         DocumentEntity toUpdate = documentMapper.toEntity(request);
         DocumentEntity updated = documentService.updateDocument(id, toUpdate);
+        log.info("Updated documentId={}, filename={}", updated.getId(), updated.getFilename());
         return ResponseEntity.ok(documentMapper.toResponseDto(updated));
     }
 
@@ -197,10 +211,12 @@ public class DocumentController {
             throw new DocumentNotFoundException(id);
         }
         if (isForbidden(existingOpt.get(), user)) {
+            log.warn("Forbidden delete attempt for documentId={}", id);
             return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
         }
 
         documentService.deleteDocument(id);
+        log.info("Deleted documentId={}", id);
         return ResponseEntity.noContent().build();
     }
 

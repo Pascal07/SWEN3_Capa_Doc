@@ -23,6 +23,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 
 @Slf4j
@@ -232,14 +233,22 @@ public class DocumentServiceImpl implements DocumentService {
     }
 
     @Override
+    @Transactional
     public DocumentEntity updateDocument(Long id, DocumentEntity updatedDocumentEntity) {
         try {
             return documentRepository.findById(id)
                     .map(existingDocumentEntity -> {
+                        String previousFilename = existingDocumentEntity.getFilename();
                         existingDocumentEntity.setFilename(updatedDocumentEntity.getFilename());
                         existingDocumentEntity.setContentType(updatedDocumentEntity.getContentType());
                         existingDocumentEntity.setSizeBytes(updatedDocumentEntity.getSizeBytes());
-                        return documentRepository.save(existingDocumentEntity);
+                        DocumentEntity saved = documentRepository.save(existingDocumentEntity);
+                        if (!Objects.equals(previousFilename, saved.getFilename())
+                                && saved.getFilename() != null
+                                && !saved.getFilename().isBlank()) {
+                            publishUpdateIndexFilenameMessageAfterCommit(saved.getId(), saved.getFilename());
+                        }
+                        return saved;
                     })
                     .orElseThrow(() -> new DocumentNotFoundException(id));
         } catch (DataAccessException ex) {
@@ -306,6 +315,22 @@ public class DocumentServiceImpl implements DocumentService {
             });
         } else {
             messagePublisher.publishDeleteIndexMessage(documentId);
+        }
+    }
+
+    private void publishUpdateIndexFilenameMessageAfterCommit(Long documentId, String filename) {
+        if (messagePublisher == null) {
+            return;
+        }
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    messagePublisher.publishUpdateIndexFilenameMessage(documentId, filename);
+                }
+            });
+        } else {
+            messagePublisher.publishUpdateIndexFilenameMessage(documentId, filename);
         }
     }
 

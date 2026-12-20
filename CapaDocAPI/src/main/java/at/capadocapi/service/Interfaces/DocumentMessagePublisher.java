@@ -9,6 +9,10 @@ public interface DocumentMessagePublisher {
         // default no-op for backward compatibility
     }
 
+    default void publishUpdateIndexFilenameMessage(Long documentId, String filename) {
+        // default no-op for backward compatibility
+    }
+
     default void publishInvalidStatusEventToDlq(Object invalidPayload) {
         // default no-op for backward compatibility
     }

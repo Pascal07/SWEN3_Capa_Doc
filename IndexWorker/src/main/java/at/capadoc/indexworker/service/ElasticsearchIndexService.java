@@ -11,6 +11,8 @@ import co.elastic.clients.elasticsearch.core.DeleteRequest;
 import co.elastic.clients.elasticsearch.core.DeleteResponse;
 import co.elastic.clients.elasticsearch.core.IndexRequest;
 import co.elastic.clients.elasticsearch.core.IndexResponse;
+import co.elastic.clients.elasticsearch.core.UpdateRequest;
+import co.elastic.clients.elasticsearch.core.UpdateResponse;
 import co.elastic.clients.transport.TransportException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -19,6 +21,7 @@ import org.springframework.stereotype.Service;
 import java.io.IOException;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.Map;
 
 @Slf4j
 @Service
@@ -71,6 +74,47 @@ public class ElasticsearchIndexService implements DocumentIndexService {
         } catch (RuntimeException ex) {
             throw new IndexingTransientException(
                     "Unexpected error while indexing documentId=" + documentId, ex);
+        }
+    }
+
+    @Override
+    public void updateDocumentFilename(Long documentId, String filename) {
+        if (documentId == null) {
+            throw new IndexingPermanentException("documentId must not be null for filename update");
+        }
+        if (filename == null || filename.isBlank()) {
+            throw new IndexingPermanentException("filename must not be blank for documentId=" + documentId);
+        }
+
+        String docIdStr = String.valueOf(documentId);
+        UpdateRequest<IndexedDocument, Map<String, Object>> request = UpdateRequest.of(u -> u
+                .index(properties.getIndexName())
+                .id(docIdStr)
+                .doc(Map.of("filename", filename))
+        );
+
+        try {
+            UpdateResponse<IndexedDocument> response = elasticsearchClient.update(request, IndexedDocument.class);
+            log.info("Updated filename for documentId={} in Elasticsearch index='{}' (result={})",
+                    documentId, properties.getIndexName(), response != null ? response.result() : "Updated");
+        } catch (ElasticsearchException ex) {
+            if (ex.status() == 404) {
+                log.info("Document documentId={} not found in Elasticsearch index='{}' during filename update (HTTP 404, idempotent).",
+                        documentId, properties.getIndexName());
+                return;
+            }
+            if (ex.status() >= 400 && ex.status() < 500 && ex.status() != 408 && ex.status() != 429) {
+                throw new IndexingPermanentException(
+                        "Permanent Elasticsearch error (" + ex.status() + ") updating filename for documentId=" + documentId, ex);
+            }
+            throw new IndexingTransientException(
+                    "Transient Elasticsearch error (" + ex.status() + ") updating filename for documentId=" + documentId, ex);
+        } catch (IOException ex) {
+            throw new IndexingTransientException(
+                    "Elasticsearch connection/timeout error while updating filename for documentId=" + documentId, ex);
+        } catch (RuntimeException ex) {
+            throw new IndexingTransientException(
+                    "Unexpected error while updating filename for documentId=" + documentId, ex);
         }
     }
 

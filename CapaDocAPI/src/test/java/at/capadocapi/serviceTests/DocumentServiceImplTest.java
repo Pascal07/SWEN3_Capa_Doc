@@ -256,6 +256,64 @@ public class DocumentServiceImplTest {
 
         // Rückgabewert prüfen
         assertThat(updatedDoc).isEqualTo(savedDoc);
+
+        // Dateiname wurde geändert -> Re-Index-Event für Dateinamen muss publiziert werden
+        verify(messagePublisher).publishUpdateIndexFilenameMessage(1L, "new.pdf");
+    }
+
+    @Test
+    void updateDocument_filenameChangedAndTransactionActive_publishesUpdateMessageOnlyAfterCommit() {
+        DocumentEntity existingDoc = new DocumentEntity();
+        existingDoc.setId(12L);
+        existingDoc.setFilename("old.pdf");
+        existingDoc.setContentType("application/pdf");
+        existingDoc.setSizeBytes(100L);
+
+        DocumentEntity updateInfo = new DocumentEntity();
+        updateInfo.setFilename("renamed.pdf");
+        updateInfo.setContentType("application/pdf");
+        updateInfo.setSizeBytes(100L);
+
+        when(documentRepository.findById(12L)).thenReturn(Optional.of(existingDoc));
+        when(documentRepository.save(any(DocumentEntity.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            documentService.updateDocument(12L, updateInfo);
+
+            verify(messagePublisher, never()).publishUpdateIndexFilenameMessage(anyLong(), anyString());
+
+            for (TransactionSynchronization sync : TransactionSynchronizationManager.getSynchronizations()) {
+                sync.afterCommit();
+            }
+
+            verify(messagePublisher, times(1)).publishUpdateIndexFilenameMessage(12L, "renamed.pdf");
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+    }
+
+    @Test
+    void updateDocument_filenameUnchanged_doesNotPublishUpdateIndexFilenameMessage() {
+        DocumentEntity existingDoc = new DocumentEntity();
+        existingDoc.setId(13L);
+        existingDoc.setFilename("same.pdf");
+        existingDoc.setContentType("application/pdf");
+        existingDoc.setSizeBytes(100L);
+
+        DocumentEntity updateInfo = new DocumentEntity();
+        updateInfo.setFilename("same.pdf");
+        updateInfo.setContentType("application/pdf");
+        updateInfo.setSizeBytes(200L);
+
+        when(documentRepository.findById(13L)).thenReturn(Optional.of(existingDoc));
+        when(documentRepository.save(any(DocumentEntity.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+
+        documentService.updateDocument(13L, updateInfo);
+
+        verify(messagePublisher, never()).publishUpdateIndexFilenameMessage(anyLong(), anyString());
     }
 
     @Test
