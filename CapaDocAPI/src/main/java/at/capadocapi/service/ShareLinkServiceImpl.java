@@ -16,6 +16,7 @@ import at.capadocapi.repository.DocumentRepository;
 import at.capadocapi.repository.ShareLinkRepository;
 import at.capadocapi.service.Interfaces.ShareLinkService;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.dao.DataAccessException;
@@ -25,6 +26,7 @@ import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.util.List;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class ShareLinkServiceImpl implements ShareLinkService {
@@ -67,6 +69,8 @@ public class ShareLinkServiceImpl implements ShareLinkService {
             throw dataAccessException("Could not create share link for document " + documentId, ex);
         }
 
+        log.info("Created share link id={} with shortCode={} for documentId={}",
+                savedLink.getId(), savedLink.getShortCode(), documentId);
         return shareLinkMapper.toResponseDto(savedLink);
     }
 
@@ -82,8 +86,10 @@ public class ShareLinkServiceImpl implements ShareLinkService {
         }
 
         if (document.getShareLinks() == null) {
+            log.debug("No share links found for documentId={}", documentId);
             return List.of();
         }
+        log.debug("Returning {} share link(s) for documentId={}", document.getShareLinks().size(), documentId);
         return document.getShareLinks().stream()
                 .map(shareLinkMapper::toResponseDto)
                 .toList();
@@ -97,13 +103,16 @@ public class ShareLinkServiceImpl implements ShareLinkService {
                 .orElseThrow(() -> new ShareLinkNotFoundException(shortCode));
 
         if (link.getExpiryDate().isBefore(LocalDateTime.now())) {
+            log.warn("Share link shortCode={} is expired (expiryDate={})", shortCode, link.getExpiryDate());
             throw new ShareLinkExpiredException(shortCode);
         }
 
         if (!passwordEncoder.matches(password, link.getPasswordHash())) {
+            log.warn("Invalid password provided for share link shortCode={}", shortCode);
             throw new InvalidShareLinkPasswordException();
         }
 
+        log.info("Resolved share link shortCode={} ({} document(s))", shortCode, link.getDocuments().size());
         return link.getDocuments().stream()
                 .map(documentMapper::toResponseDto)
                 .toList();
@@ -126,12 +135,14 @@ public class ShareLinkServiceImpl implements ShareLinkService {
             }
 
             shareLinkRepository.delete(link);
+            log.info("Deleted share link id={}", id);
         } catch (DataAccessException ex) {
             throw dataAccessException("Could not delete share link " + id, ex);
         }
     }
 
     private DataAccessLayerException dataAccessException(String message, DataAccessException cause) {
+        log.error(message, cause);
         return new DataAccessLayerException(message, cause);
     }
 

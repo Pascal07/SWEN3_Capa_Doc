@@ -184,7 +184,7 @@ flowchart TD
 
 ### Multi-Stage Dockerfile (`eclipse-temurin:25-jre-noble`)
 
-In [`OcrWorker/Dockerfile`](file:///home/pascal/Desktop/SWEN3_Capa_Doc/OcrWorker/Dockerfile) wird ein zweistufiger Build verwendet:
+In [`OcrWorker/Dockerfile`](../OcrWorker/Dockerfile) wird ein zweistufiger Build verwendet:
 * **Build-Stage (`eclipse-temurin:25-jdk`):** Kompiliert das Maven-Modul und erzeugt das ausführbare Spring-Boot-JAR.
 * **Runtime-Stage (`eclipse-temurin:25-jre-noble`):** Basiert auf Ubuntu Noble und installiert die nativen OCR-Werkzeuge:
   ```dockerfile
@@ -200,7 +200,7 @@ In [`OcrWorker/Dockerfile`](file:///home/pascal/Desktop/SWEN3_Capa_Doc/OcrWorker
 
 ### Docker Compose Integration (`ocr-worker`)
 
-In [`docker-compose.yaml`](file:///home/pascal/Desktop/SWEN3_Capa_Doc/docker-compose.yaml) ist der Service `ocr-worker` wie folgt eingebunden:
+In [`docker-compose.yaml`](../docker-compose.yaml) ist der Service `ocr-worker` wie folgt eingebunden:
 * **`depends_on`:** Wartet ausschließlich auf `rabbitmq` und `rustfs` jeweils mit `condition: service_healthy` (keine Datenbank-Abhängigkeit).
 * **Umgebungsvariablen:** Erhält ausschließlich RabbitMQ-, RustFS- und OCR-Einstellungen (`RUSTFS_ENDPOINT: http://rustfs:9000`, `OCR_LANGUAGES: ${OCR_LANGUAGES:-deu+eng}`, `OCR_DPI: ${OCR_DPI:-300}`), jedoch keinerlei `SPRING_DATASOURCE_*`-Variablen.
 
@@ -210,7 +210,7 @@ In [`docker-compose.yaml`](file:///home/pascal/Desktop/SWEN3_Capa_Doc/docker-com
 
 ### Typsichere OCR-Properties (`ocr.*`)
 
-Die Klasse [`OcrProperties`](file:///home/pascal/Desktop/SWEN3_Capa_Doc/OcrWorker/src/main/java/at/capadoc/ocrworker/config/OcrProperties.java) (`@ConfigurationProperties(prefix = "ocr")`) bindet alle OCR-Einstellungen aus [`OcrWorker/src/main/resources/application.properties`](file:///home/pascal/Desktop/SWEN3_Capa_Doc/OcrWorker/src/main/resources/application.properties) bzw. Umgebungsvariablen:
+Die Klasse [`OcrProperties`](../OcrWorker/src/main/java/at/capadoc/ocrworker/config/OcrProperties.java) (`@ConfigurationProperties(prefix = "ocr")`) bindet alle OCR-Einstellungen aus [`OcrWorker/src/main/resources/application.properties`](../OcrWorker/src/main/resources/application.properties) bzw. Umgebungsvariablen:
 
 | Property | ENV-Variable | Default | Beschreibung |
 | :--- | :--- | :--- | :--- |
@@ -227,9 +227,9 @@ Die Klasse [`OcrProperties`](file:///home/pascal/Desktop/SWEN3_Capa_Doc/OcrWorke
 
 ### Exchanges, Queues und Nachrichtenformate
 
-In [`RabbitMqConfig`](file:///home/pascal/Desktop/SWEN3_Capa_Doc/OcrWorker/src/main/java/at/capadoc/ocrworker/config/RabbitMqConfig.java) sind alle benötigten Exchanges, Queues und Bindings deklariert:
+In [`RabbitMqConfig`](../OcrWorker/src/main/java/at/capadoc/ocrworker/config/RabbitMqConfig.java) sind alle benötigten Exchanges, Queues und Bindings deklariert:
 
-* **Eingangs-Nachricht ([`OcrMessage`](file:///home/pascal/Desktop/SWEN3_Capa_Doc/OcrWorker/src/main/java/at/capadoc/ocrworker/model/OcrMessage.java)) aus `ocr.queue`:**
+* **Eingangs-Nachricht ([`OcrMessage`](../OcrWorker/src/main/java/at/capadoc/ocrworker/model/OcrMessage.java)) aus `ocr.queue`:**
   ```json
   {
     "documentId": 1,
@@ -239,7 +239,7 @@ In [`RabbitMqConfig`](file:///home/pascal/Desktop/SWEN3_Capa_Doc/OcrWorker/src/m
     "uploadedAt": "2026-11-11T00:10:00"
   }
   ```
-* **Ausgangs-Nachricht ([`IndexingMessage`](file:///home/pascal/Desktop/SWEN3_Capa_Doc/OcrWorker/src/main/java/at/capadoc/ocrworker/model/IndexingMessage.java)) an `indexing.queue`:**
+* **Ausgangs-Nachricht ([`IndexingMessage`](../OcrWorker/src/main/java/at/capadoc/ocrworker/model/IndexingMessage.java)) an `indexing.queue`:**
   ```json
   {
     "documentId": 1,
@@ -250,7 +250,7 @@ In [`RabbitMqConfig`](file:///home/pascal/Desktop/SWEN3_Capa_Doc/OcrWorker/src/m
     "processedAt": "2026-11-11T00:10:02"
   }
   ```
-* **Status-Nachricht ([`DocumentStatusEvent`](file:///home/pascal/Desktop/SWEN3_Capa_Doc/OcrWorker/src/main/java/at/capadoc/ocrworker/model/DocumentStatusEvent.java)) an `document.status`:**
+* **Status-Nachricht ([`DocumentStatusEvent`](../OcrWorker/src/main/java/at/capadoc/ocrworker/model/DocumentStatusEvent.java)) an `document.status`:**
   ```json
   {
     "documentId": 1,
@@ -266,8 +266,8 @@ In [`RabbitMqConfig`](file:///home/pascal/Desktop/SWEN3_Capa_Doc/OcrWorker/src/m
 ## 5. Implementierungsdetails (`OcrWorker`)
 
 ### `OcrService` & `TesseractOcrService`
-* **[`OcrService`](file:///home/pascal/Desktop/SWEN3_Capa_Doc/OcrWorker/src/main/java/at/capadoc/ocrworker/service/OcrService.java):** Definiert `String extractText(byte[] pdf)`.
-* **[`TesseractOcrService`](file:///home/pascal/Desktop/SWEN3_Capa_Doc/OcrWorker/src/main/java/at/capadoc/ocrworker/service/TesseractOcrService.java):**
+* **[`OcrService`](../OcrWorker/src/main/java/at/capadoc/ocrworker/service/OcrService.java):** Definiert `String extractText(byte[] pdf)`.
+* **[`TesseractOcrService`](../OcrWorker/src/main/java/at/capadoc/ocrworker/service/TesseractOcrService.java):**
   * Prüft vorab PDF-Größe und `%PDF`-Header.
   * Legt pro Aufruf via `Files.createTempDirectory(..., "ocr-job-")` ein eigenes Arbeitsverzeichnis an.
   * Führt Ghostscript aus, sortiert die erzeugten `page-XXX.png`-Dateien lexikographisch nach Dateinamen, prüft `maxPages` und führt anschließend Tesseract pro Seite aus.
@@ -275,24 +275,24 @@ In [`RabbitMqConfig`](file:///home/pascal/Desktop/SWEN3_Capa_Doc/OcrWorker/src/m
   * Löscht das temporäre Arbeitsverzeichnis im `finally`-Block vollständig rekursiv (`deleteDirectoryRecursively`).
 
 ### `CommandRunner` & `ProcessCommandRunner`
-* **[`CommandRunner`](file:///home/pascal/Desktop/SWEN3_Capa_Doc/OcrWorker/src/main/java/at/capadoc/ocrworker/service/CommandRunner.java) & [`ProcessCommandRunner`](file:///home/pascal/Desktop/SWEN3_Capa_Doc/OcrWorker/src/main/java/at/capadoc/ocrworker/service/ProcessCommandRunner.java):**
+* **[`CommandRunner`](../OcrWorker/src/main/java/at/capadoc/ocrworker/service/CommandRunner.java) & [`ProcessCommandRunner`](../OcrWorker/src/main/java/at/capadoc/ocrworker/service/ProcessCommandRunner.java):**
   * Kapselt `ProcessBuilder` hinter einem leicht mockbaren Interface.
   * Übergibt Argumente ausschließlich als `List<String>` (kein `sh -c`, Schutz vor Command Injection).
   * Liest `stdout` und `stderr` parallel in separaten Daemon-Threads aus, um Buffer-Deadlocks bei großen Textmengen zu verhindern.
   * Überwacht die Laufzeit via `process.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS)` und beendet hängende Prozesse zuverlässig mittels `process.destroyForcibly()`.
 
 ### `OcrMessageListener` & `StatusPublisher`
-* **[`OcrMessageListener`](file:///home/pascal/Desktop/SWEN3_Capa_Doc/OcrWorker/src/main/java/at/capadoc/ocrworker/service/OcrMessageListener.java):** Konsumiert Nachrichten aus `ocr.queue`, koordiniert Download, OCR-Extraktion, Weiterleitung an `indexing.queue` bzw. `ocr.dlq` und Status-Events über `document.status`. Im Erfolgsfall gilt die strikte Reihenfolge: **Erst** `indexingMessagePublisher.publishIndexingMessage(...)`, **dann** `statusPublisher.publishDone(documentId)`.
-* **[`StatusPublisher`](file:///home/pascal/Desktop/SWEN3_Capa_Doc/OcrWorker/src/main/java/at/capadoc/ocrworker/service/StatusPublisher.java) & [`RabbitMqStatusPublisher`](file:///home/pascal/Desktop/SWEN3_Capa_Doc/OcrWorker/src/main/java/at/capadoc/ocrworker/service/RabbitMqStatusPublisher.java):** Sendet `DocumentStatusEvent` (`stage = OCR`, `status = IN_PROGRESS | DONE | FAILED`, `errorMessage`, `timestamp`) mit bis zu 3 Retries bei kurzzeitigen Broker-Unterbrechungen an `document.status`.
+* **[`OcrMessageListener`](../OcrWorker/src/main/java/at/capadoc/ocrworker/service/OcrMessageListener.java):** Konsumiert Nachrichten aus `ocr.queue`, koordiniert Download, OCR-Extraktion, Weiterleitung an `indexing.queue` bzw. `ocr.dlq` und Status-Events über `document.status`. Im Erfolgsfall gilt die strikte Reihenfolge: **Erst** `indexingMessagePublisher.publishIndexingMessage(...)`, **dann** `statusPublisher.publishDone(documentId)`.
+* **[`StatusPublisher`](../OcrWorker/src/main/java/at/capadoc/ocrworker/service/StatusPublisher.java) & [`RabbitMqStatusPublisher`](../OcrWorker/src/main/java/at/capadoc/ocrworker/service/RabbitMqStatusPublisher.java):** Sendet `DocumentStatusEvent` (`stage = OCR`, `status = IN_PROGRESS | DONE | FAILED`, `errorMessage`, `timestamp`) mit bis zu 3 Retries bei kurzzeitigen Broker-Unterbrechungen an `document.status`.
 
 ### Fehlerklassen & Ressourcenlimits
-* **[`OcrPermanentException`](file:///home/pascal/Desktop/SWEN3_Capa_Doc/OcrWorker/src/main/java/at/capadoc/ocrworker/exception/OcrPermanentException.java) & [`StorageObjectNotFoundException`](file:///home/pascal/Desktop/SWEN3_Capa_Doc/OcrWorker/src/main/java/at/capadoc/ocrworker/exception/StorageObjectNotFoundException.java):** Kennzeichnen nicht wiederholbare Fehler (fehlendes Objekt in RustFS, ungültiges/passwortgeschütztes PDF, Exit-Code != 0, fehlendes Binary, Überschreitung von `maxPages` oder `maxPdfSizeBytes`).
-* **[`OcrTransientException`](file:///home/pascal/Desktop/SWEN3_Capa_Doc/OcrWorker/src/main/java/at/capadoc/ocrworker/exception/OcrTransientException.java) & [`StorageException`](file:///home/pascal/Desktop/SWEN3_Capa_Doc/OcrWorker/src/main/java/at/capadoc/ocrworker/exception/StorageException.java):** Kennzeichnen vorübergehende Fehler (Timeouts, temporäre Netzwerk-/S3-Probleme), die per Backoff wiederholt werden.
+* **[`OcrPermanentException`](../OcrWorker/src/main/java/at/capadoc/ocrworker/exception/OcrPermanentException.java) & [`StorageObjectNotFoundException`](../OcrWorker/src/main/java/at/capadoc/ocrworker/exception/StorageObjectNotFoundException.java):** Kennzeichnen nicht wiederholbare Fehler (fehlendes Objekt in RustFS, ungültiges/passwortgeschütztes PDF, Exit-Code != 0, fehlendes Binary, Überschreitung von `maxPages` oder `maxPdfSizeBytes`).
+* **[`OcrTransientException`](../OcrWorker/src/main/java/at/capadoc/ocrworker/exception/OcrTransientException.java) & [`StorageException`](../OcrWorker/src/main/java/at/capadoc/ocrworker/exception/StorageException.java):** Kennzeichnen vorübergehende Fehler (Timeouts, temporäre Netzwerk-/S3-Probleme), die per Backoff wiederholt werden.
 
 ---
 
 ## 6. Tests & Qualitätssicherung
 
-* **[`TesseractOcrServiceTest`](file:///home/pascal/Desktop/SWEN3_Capa_Doc/OcrWorker/src/test/java/at/capadoc/ocrworker/service/TesseractOcrServiceTest.java):** Unit-Tests mit gemocktem `CommandRunner` für Einzelseite, Mehrseitigkeit in korrekter Reihenfolge, leere Seite, Ghostscript-/Tesseract-Exit-Code != 0, Timeout, Seitenlimit-Überschreitung, ungültigen PDF-Header und garantiertes Aufräumen des Temp-Verzeichnisses.
-* **[`OcrMessageListenerTest`](file:///home/pascal/Desktop/SWEN3_Capa_Doc/OcrWorker/src/test/java/at/capadoc/ocrworker/service/OcrMessageListenerTest.java):** Unit-Tests mit gemocktem `StorageService`, `OcrService`, `StatusPublisher` und `IndexingMessagePublisher` für Erfolgsfall (inkl. strikter Reihenfolge `publishIndexingMessage` vor `publishDone`), Fehler beim Senden an `indexing.queue` (kein `DONE`), fehlendes RustFS-Objekt, permanenten OCR-Fehler sowie transienten Fehler mit Retry + `FAILED`-Event + DLQ.
-* **[`TesseractOcrIntegrationTest`](file:///home/pascal/Desktop/SWEN3_Capa_Doc/OcrWorker/src/test/java/at/capadoc/ocrworker/service/TesseractOcrIntegrationTest.java):** Integrationstest mit echtem Ghostscript und Tesseract gegen ein generiertes `"Hello World"`-PDF (wird per JUnit `Assumptions.assumeTrue(...)` übersprungen, falls lokal keine passenden Binaries/Sprachdaten installiert sind).
+* **[`TesseractOcrServiceTest`](../OcrWorker/src/test/java/at/capadoc/ocrworker/service/TesseractOcrServiceTest.java):** Unit-Tests mit gemocktem `CommandRunner` für Einzelseite, Mehrseitigkeit in korrekter Reihenfolge, leere Seite, Ghostscript-/Tesseract-Exit-Code != 0, Timeout, Seitenlimit-Überschreitung, ungültigen PDF-Header und garantiertes Aufräumen des Temp-Verzeichnisses.
+* **[`OcrMessageListenerTest`](../OcrWorker/src/test/java/at/capadoc/ocrworker/service/OcrMessageListenerTest.java):** Unit-Tests mit gemocktem `StorageService`, `OcrService`, `StatusPublisher` und `IndexingMessagePublisher` für Erfolgsfall (inkl. strikter Reihenfolge `publishIndexingMessage` vor `publishDone`), Fehler beim Senden an `indexing.queue` (kein `DONE`), fehlendes RustFS-Objekt, permanenten OCR-Fehler sowie transienten Fehler mit Retry + `FAILED`-Event + DLQ.
+* **[`TesseractOcrIntegrationTest`](../OcrWorker/src/test/java/at/capadoc/ocrworker/service/TesseractOcrIntegrationTest.java):** Integrationstest mit echtem Ghostscript und Tesseract gegen ein generiertes `"Hello World"`-PDF (wird per JUnit `Assumptions.assumeTrue(...)` übersprungen, falls lokal keine passenden Binaries/Sprachdaten installiert sind).

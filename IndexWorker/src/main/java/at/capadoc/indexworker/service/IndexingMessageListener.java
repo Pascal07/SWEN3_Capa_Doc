@@ -56,6 +56,11 @@ public class IndexingMessageListener {
             return;
         }
 
+        if (message.isUpdateFilenameAction()) {
+            handleUpdateFilename(message);
+            return;
+        }
+
         if (message.getFilename() == null || message.getFilename().isBlank()) {
             log.error("Permanent indexing error for documentId={}: filename is missing or blank (no retry).", documentId);
             markFailed(documentId, "Indexing message filename is missing or blank");
@@ -111,6 +116,46 @@ public class IndexingMessageListener {
             } catch (Exception ex) {
                 log.error("Unexpected error while indexing documentId={}", documentId, ex);
                 markFailed(documentId, ex.getMessage());
+                return;
+            }
+        }
+    }
+
+    private void handleUpdateFilename(IndexingMessage message) {
+        Long documentId = message.getDocumentId();
+        String filename = message.getFilename();
+        if (filename == null || filename.isBlank()) {
+            log.error("Permanent indexing error updating filename for documentId={}: filename is missing or blank (no retry).",
+                    documentId);
+            return;
+        }
+        log.info("Received UPDATE_FILENAME indexing event for documentId={}, filename={}", documentId, filename);
+
+        int maxAttempts = Math.max(1, properties != null ? properties.getIndexingMaxRetries() : 3);
+        long backoffMs = Math.max(0L, properties != null ? properties.getIndexingRetryBackoffMs() : 500L);
+
+        for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+            try {
+                documentIndexService.updateDocumentFilename(documentId, filename);
+                return;
+            } catch (IndexingPermanentException ex) {
+                log.error("Permanent failure updating filename for documentId={} in Elasticsearch (no retry): {}",
+                        documentId, ex.getMessage());
+                return;
+            } catch (IndexingTransientException ex) {
+                log.warn("Transient error updating filename for documentId={} in Elasticsearch on attempt {}/{}: {}",
+                        documentId, attempt, maxAttempts, ex.getMessage());
+                if (attempt == maxAttempts) {
+                    log.error("Exhausted all {} retry attempts updating filename for documentId={} in Elasticsearch; sending to DLQ.",
+                            maxAttempts, documentId, ex);
+                    if (deadLetterPublisher != null) {
+                        deadLetterPublisher.publishToDeadLetterQueue(message);
+                    }
+                    return;
+                }
+                sleepBackoff(backoffMs * (1L << (attempt - 1)), documentId);
+            } catch (Exception ex) {
+                log.error("Unexpected error updating filename for documentId={} in Elasticsearch", documentId, ex);
                 return;
             }
         }

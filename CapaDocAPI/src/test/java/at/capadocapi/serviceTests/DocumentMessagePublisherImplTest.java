@@ -4,6 +4,7 @@ import at.capadocapi.exception.QueuePublishException;
 import at.capadocapi.model.ProcessingStage;
 import at.capadocapi.model.dto.DocumentStatusEvent;
 import at.capadocapi.model.dto.IndexingDeleteMessage;
+import at.capadocapi.model.dto.IndexingUpdateMessage;
 import at.capadocapi.model.dto.OcrMessage;
 import at.capadocapi.service.DocumentMessagePublisherImpl;
 import org.junit.jupiter.api.Test;
@@ -56,6 +57,32 @@ class DocumentMessagePublisherImplTest {
                 "indexing.routingkey",
                 IndexingDeleteMessage.of(42L)
         );
+    }
+
+    @Test
+    void publishUpdateIndexFilenameMessage_sendsUpdateFilenameEventToIndexingExchange() {
+        publisher.publishUpdateIndexFilenameMessage(42L, "renamed.pdf");
+
+        verify(rabbitTemplate).convertAndSend(
+                "indexing.exchange",
+                "indexing.routingkey",
+                IndexingUpdateMessage.of(42L, "renamed.pdf")
+        );
+    }
+
+    @Test
+    void publishUpdateIndexFilenameMessage_whenRabbitTemplateFails_wrapsException() {
+        AmqpException cause = new AmqpException("broker unavailable");
+        doThrow(cause).when(rabbitTemplate).convertAndSend(
+                "indexing.exchange",
+                "indexing.routingkey",
+                IndexingUpdateMessage.of(42L, "renamed.pdf")
+        );
+
+        assertThatThrownBy(() -> publisher.publishUpdateIndexFilenameMessage(42L, "renamed.pdf"))
+                .isInstanceOf(QueuePublishException.class)
+                .hasMessageContaining("document 42")
+                .hasCause(cause);
     }
 
     @Test

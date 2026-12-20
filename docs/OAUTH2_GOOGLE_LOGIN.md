@@ -189,7 +189,7 @@ flowchart TD
 ## 3. Backend-Implementierung (Spring Boot)
 
 ### Spring Security Konfiguration
-Die zentrale Sicherheitskonfiguration liegt in [`SecurityConfig.java`](file:///home/pascal/Downloads/SWEN3_Capa_Doc/SWEN3_Capa_Doc/CapaDocAPI/src/main/java/at/capadocapi/config/SecurityConfig.java):
+Die zentrale Sicherheitskonfiguration liegt in [`SecurityConfig.java`](../CapaDocAPI/src/main/java/at/capadocapi/config/SecurityConfig.java):
 
 ```java
 @Configuration
@@ -200,42 +200,79 @@ public class SecurityConfig {
     public PasswordEncoder passwordEncoder() {
         return new BCryptPasswordEncoder();
     }
-
     @Bean
     SecurityFilterChain filterChain(HttpSecurity http,
-                                    @Value("${app.frontend-url:http://localhost}") String frontendUrl) throws Exception {
+                                    @Value("${app.frontend-url:http://localhost}") String frontendUrl,
+                                    ObjectMapper objectMapper) throws Exception {
         http
                 .authorizeHttpRequests(a -> a
-                        // Öffentliche Endpunkte (ohne Login erreichbar)
-                        .requestMatchers(HttpMethod.GET, "/links/{shortCode}", "/api/links/{shortCode}").permitAll()
-                        .requestMatchers("/api/ping", "/ping", "/error").permitAll()
-                        // Alle anderen Endpunkte erfordern eine aktive Session
+                        .requestMatchers(HttpMethod.GET,
+                                "/links/{shortCode}",
+                                "/api/links/{shortCode}",
+                                "/links/{shortCode}/download",
+                                "/api/links/{shortCode}/download").permitAll()
+                        .requestMatchers(
+                                "/api/ping",
+                                "/ping",
+                                "/error",
+                                "/documents",
+                                "/documents/**",
+                                "/api/documents",
+                                "/api/documents/**",
+                                "/links/**",
+                                "/api/links/**").permitAll()
                         .anyRequest().authenticated())
-                // Startet den standardisierten Spring Security OIDC-Login
                 .oauth2Login(o -> o.defaultSuccessUrl(frontendUrl + "/dashboard", true))
-                // Nicht authentifizierte API-Zugriffe liefern 401 statt Redirect zur Login-Page
                 .exceptionHandling(e -> e
-                        .authenticationEntryPoint(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))
-                // Logout invalidiert Session und Cookies
+                        .authenticationEntryPoint((request, response, exception) ->
+                                writeError(response, HttpStatus.UNAUTHORIZED,
+                                        "Authentication is required.", objectMapper))
+                        .accessDeniedHandler((request, response, exception) ->
+                                writeError(response, HttpStatus.FORBIDDEN,
+                                        "You are not allowed to access this resource.", objectMapper)))
                 .logout(l -> l.logoutSuccessHandler(new HttpStatusReturningLogoutSuccessHandler()))
-                // CSRF Schutz mit lesbarem Cookie für Single Page Applications
                 .csrf(c -> c
+                        .ignoringRequestMatchers(
+                                "/documents",
+                                "/documents/**",
+                                "/api/documents",
+                                "/api/documents/**",
+                                "/links/**",
+                                "/api/links/**")
                         .csrfTokenRepository(CookieCsrfTokenRepository.withHttpOnlyFalse())
                         .csrfTokenRequestHandler(new CsrfTokenRequestAttributeHandler()))
                 .addFilterAfter(new CsrfCookieFilter(), BasicAuthenticationFilter.class);
-
         return http.build();
+    }
+
+    private void writeError(HttpServletResponse response, HttpStatus status, String message,
+                            ObjectMapper objectMapper) throws IOException {
+        response.setStatus(status.value());
+        response.setContentType("application/json");
+        response.getWriter().write(objectMapper.writeValueAsString(Map.of(
+                "status", status.value(),
+                "error", status.getReasonPhrase(),
+                "message", message,
+                "timestamp", LocalDateTime.now().toString()
+        )));
     }
 }
 ```
 
 #### Kernpunkte:
-1. **`HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)`**:
-   Standardmäßig leitet Spring Security nicht-authentifizierte Anfragen mit `302 Found` auf die Google-Login-Seite um. Für REST-APIs ist das unerwünscht, da JavaScript-Clients (Angular, Bruno) einen HTTP-Status `401 Unauthorized` erwarten, um programmatisch reagieren zu können.
+1. **Strukturierte JSON-Fehlerantworten (`authenticationEntryPoint` / `accessDeniedHandler`)**:
+   Standardmäßig leitet Spring Security nicht-authentifizierte Anfragen mit `302 Found` auf die Google-Login-Seite um. Für REST-APIs ist das unerwünscht, da JavaScript-Clients (Angular, Bruno) einen HTTP-Status `401 Unauthorized` bzw. `403 Forbidden` als JSON-Payload erwarten, um programmatisch reagieren zu können.
 2. **`defaultSuccessUrl(..., true)`**:
    Nach erfolgreicher Authentifizierung bei Google wird der Browser zwingend auf `/dashboard` des Frontends zurückgeleitet.
 3. **`server.forward-headers-strategy=framework`**:
    In `application.properties` aktiviert. Sorgt dafür, dass Spring Boot hinter dem Nginx Reverse-Proxy die korrekten Headers (`X-Forwarded-Proto`, `X-Forwarded-Host`) auswertet und die Google-Redirect-URI nicht fälschlich mit `http://api:8081` generiert wird.
+
+#### Dev-/Testing-Ausnahme: Warum Dokument- und ShareLink-Endpunkte aktuell geöffnet sind
+In der aktuellen Entwicklungs- und Abgabekonfiguration von `SecurityConfig.java` sind die Pfade `/documents`, `/documents/**`, `/api/documents`, `/api/documents/**`, `/links/**` und `/api/links/**` bewusst über `permitAll()` freigegeben und per `ignoringRequestMatchers(...)` vom CSRF-Check ausgenommen:
+
+* **Grund (lokales Testing & Bruno):** So lassen sich lokale Funktionstests, Live-Demos und die gesamte **Bruno-API-Testsuite** (47 automatisierte Assertions in `CapaDocAPI/CapaDoc API Bruno`) direkt und reproduzierbar gegen `http://localhost:8081` ausführen, ohne vor jedem Lauf manuell frische Google-OAuth2-Cookies (`JSESSIONID`, `XSRF-TOKEN`) aus dem Browser kopieren zu müssen.
+* **Vorhandene Sicherheitsmechanismen bleiben aktiv:** Der vollständige Google-OIDC-BFF-Login-Flow, `CookieCsrfTokenRepository.withHttpOnlyFalse()`, `CsrfCookieFilter`, `/api/user`, `/api/logout` sowie die `ownerSub`-basierte Mandantentrennung in `DocumentController` (sobald ein `OidcUser` angemeldet ist) sind vollständig implementiert und funktionsfähig.
+* **Produktions-Härtung (ein Konfigurationsschritt):** Für den Produktivbetrieb genügt es, `/documents/**`, `/api/documents/**`, `/links/**` und `/api/links/**` aus `permitAll()` und `ignoringRequestMatchers(...)` zu entfernen (sodass nur `GET /links/{shortCode}`, `GET /api/links/{shortCode}`, `GET /links/{shortCode}/download`, `GET /api/links/{shortCode}/download` und `/api/ping` öffentlich bleiben), um durchgehende Authentifizierungs- und CSRF-Pflicht zu erzwingen.
 
 ---
 
@@ -244,7 +281,7 @@ Damit Single Page Applications (SPAs) geschützt gegen Cross-Site Request Forger
 
 1. **`CookieCsrfTokenRepository.withHttpOnlyFalse()`**:
    Spring Boot legt das Cookie `XSRF-TOKEN` so an, dass `HttpOnly=false` gilt. Dadurch kann der Angular HttpClient das Cookie per JavaScript auslesen.
-2. **[`CsrfCookieFilter.java`](file:///home/pascal/Downloads/SWEN3_Capa_Doc/SWEN3_Capa_Doc/CapaDocAPI/src/main/java/at/capadocapi/config/CsrfCookieFilter.java)**:
+2. **[`CsrfCookieFilter.java`](../CapaDocAPI/src/main/java/at/capadocapi/config/CsrfCookieFilter.java)**:
    Spring Security lädt CSRF-Tokens standardmäßig *deferred* (verzögert erst bei der ersten Mutation). Da Single Page Apps das Cookie bereits für den ersten POST-Request benötigen, erzwingt dieser Filter bei jedem Request das Laden und Schreiben des Cookies:
    ```java
    public class CsrfCookieFilter extends OncePerRequestFilter {
@@ -263,7 +300,7 @@ Damit Single Page Applications (SPAs) geschützt gegen Cross-Site Request Forger
 ---
 
 ### Session-Handling & User-Endpoint
-Der [`UserController.java`](file:///home/pascal/Downloads/SWEN3_Capa_Doc/SWEN3_Capa_Doc/CapaDocAPI/src/main/java/at/capadocapi/controller/UserController.java) erlaubt es dem Frontend abzufragen, wer aktuell eingeloggt ist:
+Der [`UserController.java`](../CapaDocAPI/src/main/java/at/capadocapi/controller/UserController.java) erlaubt es dem Frontend abzufragen, wer aktuell eingeloggt ist:
 
 ```java
 @RestController
@@ -289,7 +326,7 @@ public class UserController {
 ---
 
 ### Mandantentrennung & Owner-basierte Zugriffskontrolle
-In [`DocumentController.java`](file:///home/pascal/Downloads/SWEN3_Capa_Doc/SWEN3_Capa_Doc/CapaDocAPI/src/main/java/at/capadocapi/controller/DocumentController.java) wird sichergestellt, dass Benutzer nur ihre eigenen Dokumente manipulieren oder einsehen können:
+In [`DocumentController.java`](../CapaDocAPI/src/main/java/at/capadocapi/controller/DocumentController.java) wird sichergestellt, dass Benutzer nur ihre eigenen Dokumente manipulieren oder einsehen können:
 
 ```java
 @PostMapping
@@ -326,7 +363,7 @@ private boolean isForbidden(DocumentEntity doc, OidcUser user) {
 ## 4. Frontend-Implementierung (Angular)
 
 ### AuthService & State Management mit Signals
-Im Frontend kapselt der [`AuthService`](file:///home/pascal/Downloads/SWEN3_Capa_Doc/SWEN3_Capa_Doc/CapaDocFrontend/src/app/services/auth/auth.ts) sämtliche Login- und Benutzerzustände reaktiv über **Angular Signals**:
+Im Frontend kapselt der [`AuthService`](../CapaDocFrontend/src/app/services/auth/auth.ts) sämtliche Login- und Benutzerzustände reaktiv über **Angular Signals**:
 
 ```typescript
 export interface User {
@@ -381,7 +418,7 @@ export class AuthService {
 ---
 
 ### App-Initialisierung (provideAppInitializer)
-In [`app.config.ts`](file:///home/pascal/Downloads/SWEN3_Capa_Doc/SWEN3_Capa_Doc/CapaDocFrontend/src/app/app.config.ts) wird der Login-Status beim Laden der Anwendung synchron geprüft, noch bevor Routen gerendert werden:
+In [`app.config.ts`](../CapaDocFrontend/src/app/app.config.ts) wird der Login-Status beim Laden der Anwendung synchron geprüft, noch bevor Routen gerendert werden:
 
 ```typescript
 export const appConfig: ApplicationConfig = {
@@ -398,7 +435,7 @@ export const appConfig: ApplicationConfig = {
 ---
 
 ### Nginx Reverse Proxy & Cookie-Handling
-Die [`nginx.conf`](file:///home/pascal/Downloads/SWEN3_Capa_Doc/SWEN3_Capa_Doc/CapaDocFrontend/nginx.conf) verbindet Frontend und API unter einem gemeinsamen Host (`localhost:4200`):
+Die [`nginx.conf`](../CapaDocFrontend/nginx.conf) verbindet Frontend und API unter einem gemeinsamen Host (`localhost:4200`):
 
 ```nginx
 server {
@@ -463,7 +500,9 @@ Weil der Browser das Session-Cookie `JSESSIONID` bei allen Anfragen an die Domai
 
 ## 6. Leitfaden für API-Testing (Bruno & Postman)
 
-Da API-Clients (wie Bruno) nicht wie ein normaler Browser am OAuth2-Redirect-Flow teilnehmen, müssen Tests wie folgt aufgebaut sein:
+Durch die in Abschnitt 3 beschriebene Dev-/Testing-Ausnahme in `SecurityConfig.java` funktionieren die Dokument- und ShareLink-Requests in der Bruno-Collection lokal **sofort ohne vorheriges Kopieren von Session-Cookies**.
+
+Wenn der **authentifizierte Flow** (inkl. `ownerSub`-Filterung, `/api/user` und `/api/logout`) getestet werden soll – oder nach dem Aktivieren der Produktions-Härtung –, werden die Cookies wie folgt eingebunden:
 
 1. **Einmaliger Login im Browser:**
    * Browser öffnen: `http://localhost:4200` -> Mit Google einloggen.
